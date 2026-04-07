@@ -18,13 +18,15 @@ export const getTemplateById = async (
 
 export const createTemplate = async (
   name: string,
-  exercises: TemplateExercise[]
+  exercises: TemplateExercise[],
+  sessionNote?: string
 ): Promise<WorkoutTemplate> => {
   const now = new Date().toISOString().split("T")[0];
   const template: WorkoutTemplate = {
     id: uuidv4(),
     name,
     exercises,
+    sessionNote,
     createdAt: now,
     updatedAt: now,
   };
@@ -37,10 +39,11 @@ export const createTemplate = async (
 export const updateTemplate = async (
   id: string,
   name: string,
-  exercises: TemplateExercise[]
+  exercises: TemplateExercise[],
+  sessionNote?: string
 ): Promise<void> => {
   const now = new Date().toISOString().split("T")[0];
-  await db.templates.update(id, { name, exercises, updatedAt: now });
+  await db.templates.update(id, { name, exercises, sessionNote, updatedAt: now });
 };
 
 // ─── Delete ───────────────────────────────────────────────────────────────────

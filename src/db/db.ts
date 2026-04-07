@@ -5,6 +5,7 @@ import type {
   BodyWeightEntry,
   UserSettings,
 } from "../models/types";
+import { MY_PROGRAM_TEMPLATES } from "../data/myProgram";
 
 export class GymDB extends Dexie {
   templates!: Table<WorkoutTemplate, string>;
@@ -44,6 +45,11 @@ export class GymDB extends Dexie {
           reminderTime: "08:00",
           currentBodyWeight: null,
         });
+      }
+
+      const templateCount = await this.templates.count();
+      if (templateCount === 0) {
+        await this.templates.bulkAdd(MY_PROGRAM_TEMPLATES);
       }
     });
   }

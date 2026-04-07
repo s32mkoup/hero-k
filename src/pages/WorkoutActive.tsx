@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
+import { useLiveQuery } from "dexie-react-hooks";
 import { useSessionContext } from "../context/SessionContext";
 import { useSettings } from "../hooks/useSettings";
 import { getTodayDate, getLastSessionForExercise } from "../services/sessionService";
+import { db } from "../db/db";
 import bodyFrontPng from "../assets/body-front.png";
 import bodyBackPng from "../assets/body-back.png";
 import type { LoggedSet, WorkoutTemplate } from "../models/types";
@@ -223,7 +225,23 @@ export default function WorkoutActive() {
   const [bodyView, setBodyView] = useState<"front" | "back">("front");
   const [restCountdown, setRestCountdown] = useState<number | null>(null);
   const [lastSetInfo, setLastSetInfo] = useState<string | null>(null);
+  const [showCoachingTip, setShowCoachingTip] = useState(false);
   const initialized = useRef(false);
+
+  const savedTemplate = useLiveQuery(
+    () => {
+      if (!activeSession?.templateId) return undefined;
+      return db.templates.get(activeSession.templateId);
+    },
+    [activeSession?.templateId]
+  );
+
+  const activeTemplate = state.template ?? savedTemplate ?? null;
+  const currentTemplateExercise =
+    activeTemplate?.exercises.find(
+      (exercise) => exercise.order === currentExercise?.order
+    ) ?? null;
+  const currentCoachingNote = currentTemplateExercise?.coachingNote?.trim() ?? "";
 
   // Init session from router state
   useEffect(() => {
@@ -268,6 +286,10 @@ export default function WorkoutActive() {
           : `${last.weight ?? "—"}kg × ${last.reps ?? "—"}`
       );
     });
+  }, [currentExercise?.exerciseId]);
+
+  useEffect(() => {
+    setShowCoachingTip(false);
   }, [currentExercise?.exerciseId]);
 
   async function handleCompleteSet(ei: number, si: number) {
@@ -395,6 +417,56 @@ export default function WorkoutActive() {
                   : "First time — set your baseline"}
               </p>
             </div>
+
+            {currentCoachingNote && (
+              <button
+                onClick={() => setShowCoachingTip((value) => !value)}
+                className="w-full text-left active:opacity-80"
+                style={{
+                  display: "flex",
+                  alignItems: "flex-start",
+                  gap: 10,
+                  background: "#F3E8FF",
+                  borderRadius: 14,
+                  padding: "12px 14px",
+                  marginBottom: 14,
+                }}
+              >
+                <div style={{ flexShrink: 0, marginTop: 1, color: "#7C3AED" }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M12 16v-4" />
+                    <path d="M12 8h.01" />
+                  </svg>
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <p
+                    style={{
+                      fontSize: 13,
+                      color: "#7C3AED",
+                      fontStyle: "italic",
+                      fontWeight: 600,
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    Tap for coaching tip
+                  </p>
+                  {showCoachingTip && (
+                    <p
+                      style={{
+                        fontSize: 13,
+                        color: "#7C3AED",
+                        fontStyle: "italic",
+                        lineHeight: 1.5,
+                        marginTop: 6,
+                      }}
+                    >
+                      {currentCoachingNote}
+                    </p>
+                  )}
+                </div>
+              </button>
+            )}
 
             {/* Set rows */}
             <div className="flex flex-col gap-2 mb-2">

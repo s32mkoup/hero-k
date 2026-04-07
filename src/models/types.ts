@@ -56,12 +56,14 @@ export interface TemplateExercise {
   defaultReps: number;
   defaultWeight: number | null;
   restSeconds: number;
+  coachingNote?: string;
 }
 
 export interface WorkoutTemplate {
   id: string;
   name: string;
   exercises: TemplateExercise[];
+  sessionNote?: string;
   createdAt: string;
   updatedAt: string;
 }
