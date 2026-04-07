@@ -1,0 +1,8 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Muscle highlight classes — applied dynamically to SVG groups */
+.muscle-primary path { fill: #7C3AED !important; opacity: 0.9; }
+.muscle-secondary path { fill: #A78BFA !important; opacity: 0.7; }
+.muscle-workout path { fill: #60A5FA !important; opacity: 0.6; }
