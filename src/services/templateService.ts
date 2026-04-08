@@ -1,6 +1,7 @@
 import { db } from "../db/db";
 import type { WorkoutTemplate, TemplateExercise } from "../models/types";
 import { v4 as uuidv4 } from "uuid";
+import { getCurrentDateKey } from "./dateTimeService";
 
 // ─── Get ──────────────────────────────────────────────────────────────────────
 
@@ -21,7 +22,7 @@ export const createTemplate = async (
   exercises: TemplateExercise[],
   sessionNote?: string
 ): Promise<WorkoutTemplate> => {
-  const now = new Date().toISOString().split("T")[0];
+  const now = getCurrentDateKey();
   const template: WorkoutTemplate = {
     id: uuidv4(),
     name,
@@ -42,7 +43,7 @@ export const updateTemplate = async (
   exercises: TemplateExercise[],
   sessionNote?: string
 ): Promise<void> => {
-  const now = new Date().toISOString().split("T")[0];
+  const now = getCurrentDateKey();
   await db.templates.update(id, { name, exercises, sessionNote, updatedAt: now });
 };
 

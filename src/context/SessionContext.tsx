@@ -1,7 +1,8 @@
 import { createContext, useContext } from "react";
 import { useSession } from "../hooks/useSession";
+import type { SessionHookValue } from "../hooks/useSession";
 
-type SessionContextType = ReturnType<typeof useSession>;
+type SessionContextType = SessionHookValue;
 
 const SessionContext = createContext<SessionContextType | null>(null);
 

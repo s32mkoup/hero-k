@@ -70,6 +70,8 @@ export interface WorkoutTemplate {
 
 // ─── Sessions ────────────────────────────────────────────────────────────────
 
+export type WorkoutSessionStatus = "in_progress" | "completed";
+
 export interface LoggedSet {
   setNumber: number;
   reps: number | null;
@@ -95,9 +97,12 @@ export interface WorkoutSession {
   date: string;
   templateId: string | null;
   templateName: string | null;
+  status: WorkoutSessionStatus;
   isRestDay: boolean;
   startedAt: string | null;
   completedAt: string | null;
+  lastActiveAt: string | null;
+  currentExerciseIndex: number;
   notes: string;
   exercises: LoggedExercise[];
 }

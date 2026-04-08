@@ -1,5 +1,13 @@
 import { db } from "../db/db";
 import type { ProgressDataPoint, ComparisonCard } from "../models/types";
+import {
+  addDaysToDateKey,
+  dateKeyToUtcDate,
+  getCurrentDateKey,
+  getMonthStartDateKey,
+  getWeekStartDateKey,
+  toDateKey,
+} from "./dateTimeService";
 
 // ─── Exercise Progress ────────────────────────────────────────────────────────
 
@@ -8,7 +16,7 @@ export const getWeightProgressForExercise = async (
 ): Promise<ProgressDataPoint[]> => {
   const sessions = await db.sessions
     .orderBy("date")
-    .filter((s) => !s.isRestDay)
+    .filter((s) => !s.isRestDay && s.status === "completed")
     .toArray();
 
   const points: ProgressDataPoint[] = [];
@@ -38,7 +46,7 @@ export const getRepsProgressForExercise = async (
 ): Promise<ProgressDataPoint[]> => {
   const sessions = await db.sessions
     .orderBy("date")
-    .filter((s) => !s.isRestDay)
+    .filter((s) => !s.isRestDay && s.status === "completed")
     .toArray();
 
   const points: ProgressDataPoint[] = [];
@@ -68,14 +76,12 @@ export const getRepsProgressForExercise = async (
 export const getWorkoutsPerWeek = async (
   weeksBack: number = 8
 ): Promise<ProgressDataPoint[]> => {
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - weeksBack * 7);
-  const cutoffDate = cutoff.toISOString().split("T")[0];
+  const cutoffDate = addDaysToDateKey(getCurrentDateKey(), -(weeksBack * 7));
 
   const sessions = await db.sessions
     .where("date")
     .aboveOrEqual(cutoffDate)
-    .filter((s) => !s.isRestDay && s.completedAt !== null)
+    .filter((s) => !s.isRestDay && s.status === "completed")
     .toArray();
 
   const weekMap = new Map<string, number>();
@@ -95,14 +101,12 @@ export const getWorkoutsPerWeek = async (
 export const getVolumeProgress = async (
   daysBack: number = 60
 ): Promise<ProgressDataPoint[]> => {
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - daysBack);
-  const cutoffDate = cutoff.toISOString().split("T")[0];
+  const cutoffDate = addDaysToDateKey(getCurrentDateKey(), -daysBack);
 
   const sessions = await db.sessions
     .where("date")
     .aboveOrEqual(cutoffDate)
-    .filter((s) => !s.isRestDay)
+    .filter((s) => !s.isRestDay && s.status === "completed")
     .toArray();
 
   return sessions.map((session) => {
@@ -124,16 +128,11 @@ export const getVolumeProgress = async (
 // ─── Comparison Cards ─────────────────────────────────────────────────────────
 
 export const getWeekComparison = async (): Promise<ComparisonCard> => {
-  const now = new Date();
-  const thisWeekStart = getWeekStart(now);
-  const lastWeekStart = new Date(thisWeekStart);
-  lastWeekStart.setDate(lastWeekStart.getDate() - 7);
-
-  const thisWeekKey = thisWeekStart.toISOString().split("T")[0];
-  const lastWeekKey = lastWeekStart.toISOString().split("T")[0];
+  const thisWeekKey = getWeekStartDateKey();
+  const lastWeekKey = addDaysToDateKey(thisWeekKey, -7);
 
   const allSessions = await db.sessions
-    .filter((s) => !s.isRestDay && s.completedAt !== null)
+    .filter((s) => !s.isRestDay && s.status === "completed")
     .toArray();
 
   const thisWeekCount = allSessions.filter(
@@ -153,16 +152,17 @@ export const getWeekComparison = async (): Promise<ComparisonCard> => {
 };
 
 export const getMonthComparison = async (): Promise<ComparisonCard> => {
-  const now = new Date();
-  const thisMonthStart = new Date(now.getFullYear(), now.getMonth(), 1)
-    .toISOString()
-    .split("T")[0];
-  const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1)
-    .toISOString()
-    .split("T")[0];
+  const thisMonthStart = getMonthStartDateKey();
+  const lastMonthDate = dateKeyToUtcDate(thisMonthStart);
+  lastMonthDate.setUTCMonth(lastMonthDate.getUTCMonth() - 1);
+  const lastMonthStart = toDateKey({
+    year: lastMonthDate.getUTCFullYear(),
+    month: lastMonthDate.getUTCMonth() + 1,
+    day: 1,
+  });
 
   const allSessions = await db.sessions
-    .filter((s) => !s.isRestDay && s.completedAt !== null)
+    .filter((s) => !s.isRestDay && s.status === "completed")
     .toArray();
 
   const thisMonthCount = allSessions.filter(
@@ -190,9 +190,7 @@ export const getBodyWeightComparison = async (): Promise<ComparisonCard> => {
 
   const latest = entries[entries.length - 1];
 
-  const sevenDaysAgo = new Date();
-  sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 7);
-  const sevenDaysAgoKey = sevenDaysAgo.toISOString().split("T")[0];
+  const sevenDaysAgoKey = addDaysToDateKey(getCurrentDateKey(), -7);
 
   const previous = entries
     .filter((e) => e.date <= sevenDaysAgoKey)
@@ -208,16 +206,14 @@ export const getBodyWeightComparison = async (): Promise<ComparisonCard> => {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-const getWeekStart = (date: Date): Date => {
-  const d = new Date(date);
-  const day = d.getDay();
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-  d.setDate(diff);
-  return d;
-};
-
 const getWeekKey = (dateStr: string): string => {
-  const date = new Date(dateStr);
-  const weekStart = getWeekStart(date);
-  return weekStart.toISOString().split("T")[0];
+  const date = dateKeyToUtcDate(dateStr);
+  const day = date.getUTCDay();
+  const daysToMonday = day === 0 ? 6 : day - 1;
+  date.setUTCDate(date.getUTCDate() - daysToMonday);
+  return toDateKey({
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
+  });
 };

@@ -1,10 +1,12 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { db } from "../db/db";
 import {
+  getInProgressSessions,
   createSession,
-  updateSessionExercises,
+  updateSessionProgress,
   completeSession,
   getLastSessionForExercise,
+  deleteSession,
 } from "../services/sessionService";
 import { getExerciseById } from "../data/exercises";
 import type {
@@ -14,12 +16,115 @@ import type {
   LoggedSet,
 } from "../models/types";
 
-export const useSession = () => {
-  const [activeSession, setActiveSession] = useState<WorkoutSession | null>(
-    null
-  );
+export interface SessionHookValue {
+  activeSession: WorkoutSession | null;
+  inProgressSessions: WorkoutSession[];
+  currentExerciseIndex: number;
+  currentExercise: LoggedExercise | null;
+  isLastExercise: boolean;
+  isFirstExercise: boolean;
+  isLoading: boolean;
+  completedSetsCount: number;
+  totalSetsCount: number;
+  startSession: (date: string, template: WorkoutTemplate) => Promise<WorkoutSession>;
+  goToNextExercise: () => void;
+  goToPreviousExercise: () => void;
+  goToExercise: (index: number) => void;
+  updateSet: (
+    exerciseIndex: number,
+    setIndex: number,
+    updates: Partial<LoggedSet>
+  ) => Promise<void>;
+  completeSet: (exerciseIndex: number, setIndex: number) => Promise<void>;
+  addSet: (exerciseIndex: number) => Promise<void>;
+  removeSet: (exerciseIndex: number, setIndex: number) => Promise<void>;
+  finishSession: () => Promise<WorkoutSession | null>;
+  resumeSession: (sessionId: string) => Promise<void>;
+  discardSessionById: (sessionId: string) => Promise<void>;
+  discardAllInProgressSessions: () => Promise<void>;
+  cancelSession: () => Promise<void>;
+  clearSession: () => void;
+}
+
+export const useSession = (): SessionHookValue => {
+  const [activeSession, setActiveSession] = useState<WorkoutSession | null>(null);
+  const [inProgressSessions, setInProgressSessions] = useState<WorkoutSession[]>([]);
   const [currentExerciseIndex, setCurrentExerciseIndex] = useState(0);
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+
+  const sortInProgress = useCallback((sessions: WorkoutSession[]) => {
+    return [...sessions].sort((a, b) =>
+      (b.lastActiveAt ?? b.startedAt ?? b.date).localeCompare(
+        a.lastActiveAt ?? a.startedAt ?? a.date
+      )
+    );
+  }, []);
+
+  const selectSession = useCallback((session: WorkoutSession | null) => {
+    setActiveSession(session);
+    setCurrentExerciseIndex(session?.currentExerciseIndex ?? 0);
+  }, []);
+
+  const upsertInProgressSession = useCallback(
+    (session: WorkoutSession, makeActive: boolean = true) => {
+      const sessionWithActivity = {
+        ...session,
+        lastActiveAt: new Date().toISOString(),
+      };
+      setInProgressSessions((prev) =>
+        sortInProgress([
+          sessionWithActivity,
+          ...prev.filter((item) => item.id !== session.id),
+        ])
+      );
+      if (makeActive) {
+        selectSession(sessionWithActivity);
+      }
+    },
+    [selectSession, sortInProgress]
+  );
+
+  const refreshInProgressSessions = useCallback(
+    async (preferredSessionId?: string) => {
+      const sessions = sortInProgress(await getInProgressSessions());
+      setInProgressSessions(sessions);
+
+      const nextActive =
+        (preferredSessionId
+          ? sessions.find((session) => session.id === preferredSessionId)
+          : undefined) ??
+        sessions[0] ??
+        null;
+
+      selectSession(nextActive);
+      return sessions;
+    },
+    [selectSession, sortInProgress]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadActiveSession = async () => {
+      try {
+        const sessions = await getInProgressSessions();
+        if (cancelled) return;
+        const sortedSessions = sortInProgress(sessions);
+        setInProgressSessions(sortedSessions);
+        selectSession(sortedSessions[0] ?? null);
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    };
+
+    void loadActiveSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectSession, sortInProgress]);
 
   // ─── Start ──────────────────────────────────────────────────────────────────
 
@@ -73,34 +178,72 @@ export const useSession = () => {
             })
         );
 
-        const updatedSession = { ...session, exercises };
-        await updateSessionExercises(session.id, exercises);
-        setActiveSession(updatedSession);
-        setCurrentExerciseIndex(0);
+        const updatedSession = {
+          ...session,
+          exercises,
+          currentExerciseIndex: 0,
+        };
+        await updateSessionProgress(session.id, {
+          exercises,
+          currentExerciseIndex: 0,
+        });
+        upsertInProgressSession(updatedSession);
         return updatedSession;
       } finally {
         setIsLoading(false);
       }
     },
-    []
+    [upsertInProgressSession]
   );
 
   // ─── Navigate Exercises ─────────────────────────────────────────────────────
 
   const goToNextExercise = useCallback(() => {
     if (!activeSession) return;
-    setCurrentExerciseIndex((prev) =>
-      Math.min(prev + 1, activeSession.exercises.length - 1)
+    const nextIndex = Math.min(
+      currentExerciseIndex + 1,
+      activeSession.exercises.length - 1
     );
-  }, [activeSession]);
+    if (nextIndex === currentExerciseIndex) return;
+
+    const updatedSession = {
+      ...activeSession,
+      currentExerciseIndex: nextIndex,
+    };
+    upsertInProgressSession(updatedSession);
+    void updateSessionProgress(activeSession.id, {
+      currentExerciseIndex: nextIndex,
+    });
+  }, [activeSession, currentExerciseIndex, upsertInProgressSession]);
 
   const goToPreviousExercise = useCallback(() => {
-    setCurrentExerciseIndex((prev) => Math.max(prev - 1, 0));
-  }, []);
+    if (!activeSession) return;
+    const nextIndex = Math.max(currentExerciseIndex - 1, 0);
+    if (nextIndex === currentExerciseIndex) return;
+
+    const updatedSession = {
+      ...activeSession,
+      currentExerciseIndex: nextIndex,
+    };
+    upsertInProgressSession(updatedSession);
+    void updateSessionProgress(activeSession.id, {
+      currentExerciseIndex: nextIndex,
+    });
+  }, [activeSession, currentExerciseIndex, upsertInProgressSession]);
 
   const goToExercise = useCallback((index: number) => {
-    setCurrentExerciseIndex(index);
-  }, []);
+    if (!activeSession) return;
+    const nextIndex = Math.max(0, Math.min(index, activeSession.exercises.length - 1));
+
+    const updatedSession = {
+      ...activeSession,
+      currentExerciseIndex: nextIndex,
+    };
+    upsertInProgressSession(updatedSession);
+    void updateSessionProgress(activeSession.id, {
+      currentExerciseIndex: nextIndex,
+    });
+  }, [activeSession, upsertInProgressSession]);
 
   // ─── Update Sets ────────────────────────────────────────────────────────────
 
@@ -125,20 +268,25 @@ export const useSession = () => {
         ...activeSession,
         exercises: updatedExercises,
       };
-      setActiveSession(updatedSession);
-      await updateSessionExercises(activeSession.id, updatedExercises);
+      upsertInProgressSession(updatedSession);
+      await updateSessionProgress(activeSession.id, {
+        exercises: updatedExercises,
+      });
     },
-    [activeSession]
+    [activeSession, upsertInProgressSession]
   );
 
   const completeSet = useCallback(
     async (exerciseIndex: number, setIndex: number) => {
+      const set = activeSession?.exercises[exerciseIndex]?.sets[setIndex];
+      if (!set) return;
+
       await updateSet(exerciseIndex, setIndex, {
-        completed: true,
-        completedAt: new Date().toISOString(),
+        completed: !set.completed,
+        completedAt: set.completed ? "" : new Date().toISOString(),
       });
     },
-    [updateSet]
+    [activeSession, updateSet]
   );
 
   const addSet = useCallback(
@@ -166,10 +314,12 @@ export const useSession = () => {
         ...activeSession,
         exercises: updatedExercises,
       };
-      setActiveSession(updatedSession);
-      await updateSessionExercises(activeSession.id, updatedExercises);
+      upsertInProgressSession(updatedSession);
+      await updateSessionProgress(activeSession.id, {
+        exercises: updatedExercises,
+      });
     },
-    [activeSession]
+    [activeSession, upsertInProgressSession]
   );
 
   const removeSet = useCallback(
@@ -188,33 +338,95 @@ export const useSession = () => {
         ...activeSession,
         exercises: updatedExercises,
       };
-      setActiveSession(updatedSession);
-      await updateSessionExercises(activeSession.id, updatedExercises);
+      upsertInProgressSession(updatedSession);
+      await updateSessionProgress(activeSession.id, {
+        exercises: updatedExercises,
+      });
     },
-    [activeSession]
+    [activeSession, upsertInProgressSession]
   );
 
   // ─── Finish ─────────────────────────────────────────────────────────────────
 
   const finishSession = useCallback(async (): Promise<import("../models/types").WorkoutSession | null> => {
     if (!activeSession) return null;
+    const completedAt = new Date().toISOString();
     await completeSession(activeSession.id);
     const completed = await db.sessions.get(activeSession.id);
-    setActiveSession(completed ?? null);
-    return completed ?? null;
-  }, [activeSession]);
+    const finishedSession =
+      completed ?? {
+        ...activeSession,
+        status: "completed",
+        completedAt,
+      };
+    const remainingSessions = sortInProgress(
+      inProgressSessions.filter((session) => session.id !== activeSession.id)
+    );
+    setInProgressSessions(remainingSessions);
+    selectSession(remainingSessions[0] ?? null);
+    return finishedSession;
+  }, [activeSession, inProgressSessions, selectSession, sortInProgress]);
+
+  const resumeSession = useCallback(
+    async (sessionId: string) => {
+      const existingSession =
+        inProgressSessions.find((session) => session.id === sessionId) ??
+        (await db.sessions.get(sessionId));
+
+      if (!existingSession || existingSession.status !== "in_progress") {
+        await refreshInProgressSessions();
+        return;
+      }
+
+      const resumedSession = {
+        ...existingSession,
+        lastActiveAt: new Date().toISOString(),
+      };
+
+      upsertInProgressSession(resumedSession);
+      await updateSessionProgress(sessionId, {
+        currentExerciseIndex: resumedSession.currentExerciseIndex,
+      });
+    },
+    [inProgressSessions, refreshInProgressSessions, upsertInProgressSession]
+  );
+
+  const discardSessionById = useCallback(
+    async (sessionId: string) => {
+      await deleteSession(sessionId);
+      const remainingSessions = sortInProgress(
+        inProgressSessions.filter((session) => session.id !== sessionId)
+      );
+      setInProgressSessions(remainingSessions);
+
+      if (activeSession?.id === sessionId) {
+        selectSession(remainingSessions[0] ?? null);
+        return;
+      }
+
+      if (activeSession) {
+        const refreshedActiveSession =
+          remainingSessions.find((session) => session.id === activeSession.id) ?? null;
+        selectSession(refreshedActiveSession ?? remainingSessions[0] ?? null);
+      }
+    },
+    [activeSession, inProgressSessions, selectSession, sortInProgress]
+  );
+
+  const discardAllInProgressSessions = useCallback(async () => {
+    await Promise.all(inProgressSessions.map((session) => deleteSession(session.id)));
+    setInProgressSessions([]);
+    selectSession(null);
+  }, [inProgressSessions, selectSession]);
 
   const cancelSession = useCallback(async () => {
     if (!activeSession) return;
-    await db.sessions.delete(activeSession.id);
-    setActiveSession(null);
-    setCurrentExerciseIndex(0);
-  }, [activeSession]);
+    await discardSessionById(activeSession.id);
+  }, [activeSession, discardSessionById]);
 
   const clearSession = useCallback(() => {
-    setActiveSession(null);
-    setCurrentExerciseIndex(0);
-  }, []);
+    void refreshInProgressSessions(activeSession?.id);
+  }, [activeSession?.id, refreshInProgressSessions]);
 
   // ─── Derived ────────────────────────────────────────────────────────────────
 
@@ -234,6 +446,7 @@ export const useSession = () => {
 
   return {
     activeSession,
+    inProgressSessions,
     currentExerciseIndex,
     currentExercise,
     isLastExercise,
@@ -250,6 +463,9 @@ export const useSession = () => {
     addSet,
     removeSet,
     finishSession,
+    resumeSession,
+    discardSessionById,
+    discardAllInProgressSessions,
     cancelSession,
     clearSession,
   };

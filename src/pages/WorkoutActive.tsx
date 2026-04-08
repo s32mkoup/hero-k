@@ -1,13 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useSessionContext } from "../context/SessionContext";
 import { useSettings } from "../hooks/useSettings";
-import { getTodayDate, getLastSessionForExercise } from "../services/sessionService";
+import { getTodayDate, getLastSessionForExercise, formatDate } from "../services/sessionService";
 import { db } from "../db/db";
 import bodyFrontPng from "../assets/body-front.png";
 import bodyBackPng from "../assets/body-back.png";
 import type { LoggedSet, WorkoutTemplate } from "../models/types";
+import { getExerciseVideoGuide } from "../data/videoGuides";
 
 // ─── Set Row ─────────────────────────────────────────────────────────────────
 
@@ -44,9 +45,9 @@ function ActiveSetRow({
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
-    background: set.completed ? "transparent" : "white",
-    border: set.completed ? "none" : "1px solid #E5E7EB",
-    color: set.completed ? "#C4B5FD" : "#1E1B4B",
+    background: "white",
+    border: "1px solid #E5E7EB",
+    color: "#1E1B4B",
   };
 
   const labelStyle: React.CSSProperties = {
@@ -110,7 +111,7 @@ function ActiveSetRow({
       </span>
 
       {/* Reps: − value + */}
-      <button disabled={set.completed} onClick={() => changeReps(-1)} style={stepBtn}>
+      <button onClick={() => changeReps(-1)} style={stepBtn}>
         −
       </button>
       <span
@@ -125,7 +126,7 @@ function ActiveSetRow({
       >
         {set.reps ?? "—"}
       </span>
-      <button disabled={set.completed} onClick={() => changeReps(1)} style={stepBtn}>
+      <button onClick={() => changeReps(1)} style={stepBtn}>
         +
       </button>
 
@@ -141,7 +142,7 @@ function ActiveSetRow({
               margin: "0 2px",
             }}
           />
-          <button disabled={set.completed} onClick={() => changeWeight(-2.5)} style={stepBtn}>
+          <button onClick={() => changeWeight(-2.5)} style={stepBtn}>
             −
           </button>
           <span
@@ -156,7 +157,7 @@ function ActiveSetRow({
           >
             {set.weight != null ? `${set.weight}kg` : "—"}
           </span>
-          <button disabled={set.completed} onClick={() => changeWeight(2.5)} style={stepBtn}>
+          <button onClick={() => changeWeight(2.5)} style={stepBtn}>
             +
           </button>
         </>
@@ -164,15 +165,14 @@ function ActiveSetRow({
 
       {/* Done */}
       <button
-        onClick={() => {
-          if (!set.completed) onComplete(exerciseIndex, setIndex);
-        }}
+        onClick={() => onComplete(exerciseIndex, setIndex)}
         style={{
           marginLeft: "auto",
-          width: 40,
+          minWidth: 56,
           height: 40,
           borderRadius: 12,
-          fontSize: 18,
+          fontSize: 13,
+          fontWeight: 700,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
@@ -182,7 +182,7 @@ function ActiveSetRow({
           border: set.completed ? "none" : "2px solid #7C3AED",
         }}
       >
-        ✓
+        {set.completed ? "Undo" : "Done"}
       </button>
     </div>
     </>
@@ -215,7 +215,6 @@ export default function WorkoutActive() {
     addSet,
     finishSession,
     cancelSession,
-    clearSession,
   } = useSessionContext();
 
   const { settings } = useSettings();
@@ -226,7 +225,7 @@ export default function WorkoutActive() {
   const [restCountdown, setRestCountdown] = useState<number | null>(null);
   const [lastSetInfo, setLastSetInfo] = useState<string | null>(null);
   const [showCoachingTip, setShowCoachingTip] = useState(false);
-  const initialized = useRef(false);
+  const [showGuideVideo, setShowGuideVideo] = useState(false);
 
   const savedTemplate = useLiveQuery(
     () => {
@@ -242,19 +241,17 @@ export default function WorkoutActive() {
       (exercise) => exercise.order === currentExercise?.order
     ) ?? null;
   const currentCoachingNote = currentTemplateExercise?.coachingNote?.trim() ?? "";
+  const currentVideoGuide = getExerciseVideoGuide(currentExercise?.exerciseId);
 
-  // Init session from router state
   useEffect(() => {
-    if (initialized.current) return;
-    initialized.current = true;
-    if (activeSession) return;
+    if (isLoading || activeSession) return;
     const template = state.template;
     if (!template) {
       navigate("/workout/start", { replace: true });
       return;
     }
-    startSession(getTodayDate(), template);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    void startSession(getTodayDate(), template);
+  }, [activeSession, isLoading, navigate, startSession, state.template]);
 
   // Rest countdown ticker
   useEffect(() => {
@@ -290,16 +287,18 @@ export default function WorkoutActive() {
 
   useEffect(() => {
     setShowCoachingTip(false);
+    setShowGuideVideo(false);
   }, [currentExercise?.exerciseId]);
 
   async function handleCompleteSet(ei: number, si: number) {
+    const wasCompleted =
+      activeSession?.exercises[ei]?.sets[si]?.completed ?? false;
     await completeSet(ei, si);
-    setRestCountdown(restSeconds);
+    setRestCountdown(wasCompleted ? null : restSeconds);
   }
 
   async function handleFinish() {
     const completed = await finishSession();
-    clearSession();
     navigate("/workout/summary", { state: { session: completed } });
   }
 
@@ -335,10 +334,10 @@ export default function WorkoutActive() {
 
         <div className="text-center flex-1">
           <p className="text-sm font-bold text-[#1E1B4B] leading-tight">
-            {currentExercise?.exerciseName ?? activeSession.templateName ?? "Workout"}
+            {activeSession.templateName ?? "Workout"}
           </p>
           <p className="text-xs text-[#6B7280]">
-            {currentExerciseIndex + 1} / {exerciseCount > 0 ? exerciseCount : "–"}
+            In progress · {currentExerciseIndex + 1} / {exerciseCount > 0 ? exerciseCount : "–"}
           </p>
         </div>
 
@@ -416,6 +415,9 @@ export default function WorkoutActive() {
                   ? `Last session: ${lastSetInfo}`
                   : "First time — set your baseline"}
               </p>
+              <p className="mt-1 text-xs font-medium uppercase tracking-[0.08em] text-[#9CA3AF]">
+                Active workout · started {formatDate(activeSession.date)}
+              </p>
             </div>
 
             {currentCoachingNote && (
@@ -468,6 +470,77 @@ export default function WorkoutActive() {
               </button>
             )}
 
+            {currentTemplateExercise && currentVideoGuide && (
+              <button
+                onClick={() => setShowGuideVideo(true)}
+                className="w-full text-left active:opacity-80"
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "space-between",
+                  gap: 12,
+                  background: "white",
+                  borderRadius: 14,
+                  padding: "14px 16px",
+                  marginBottom: 14,
+                  border: "1px solid #E9D5FF",
+                  boxShadow: "0 10px 24px rgba(124, 58, 237, 0.08)",
+                }}
+              >
+                <div className="min-w-0">
+                  <p
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      color: "#7C3AED",
+                      letterSpacing: "0.08em",
+                      textTransform: "uppercase",
+                    }}
+                  >
+                    Guide Video
+                  </p>
+                  <p
+                    style={{
+                      marginTop: 4,
+                      fontSize: 15,
+                      fontWeight: 700,
+                      color: "#1E1B4B",
+                    }}
+                  >
+                    View guide video
+                  </p>
+                  <p
+                    style={{
+                      marginTop: 3,
+                      fontSize: 12,
+                      color: "#6B7280",
+                      lineHeight: 1.45,
+                    }}
+                  >
+                    Watch a curated YouTube guide for {currentExercise?.exerciseName}.
+                  </p>
+                </div>
+
+                <div
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: 999,
+                    background: "#F3E8FF",
+                    color: "#7C3AED",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M8 5v14l11-7-11-7z" />
+                  </svg>
+                </div>
+              </button>
+            )}
+
             {/* Set rows */}
             <div className="flex flex-col gap-2 mb-2">
               {(currentExercise?.sets ?? []).map((set, si) => (
@@ -506,6 +579,178 @@ export default function WorkoutActive() {
           >
             Skip
           </button>
+        </div>
+      )}
+
+      {showGuideVideo && currentVideoGuide && (
+        <div
+          className="fixed inset-0 z-40"
+          style={{ background: "rgba(15, 23, 42, 0.52)" }}
+          onClick={() => setShowGuideVideo(false)}
+        >
+          <div
+            className="fixed left-0 right-0 bottom-0 max-h-[88vh] overflow-y-auto"
+            style={{
+              background: "#F8F7FF",
+              borderTopLeftRadius: 28,
+              borderTopRightRadius: 28,
+              padding: "14px 16px 24px",
+              boxShadow: "0 -24px 60px rgba(30, 27, 75, 0.22)",
+            }}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div
+              style={{
+                width: 48,
+                height: 5,
+                borderRadius: 999,
+                background: "#D8B4FE",
+                margin: "0 auto 14px",
+              }}
+            />
+
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 700,
+                    color: "#7C3AED",
+                    letterSpacing: "0.08em",
+                    textTransform: "uppercase",
+                  }}
+                >
+                  Guide Video
+                </p>
+                <h3
+                  style={{
+                    marginTop: 4,
+                    fontSize: 22,
+                    lineHeight: 1.2,
+                    fontWeight: 800,
+                    color: "#1E1B4B",
+                  }}
+                >
+                  {currentExercise?.exerciseName}
+                </h3>
+                <p style={{ marginTop: 6, fontSize: 14, lineHeight: 1.45, color: "#6B7280" }}>
+                  Curated from {currentVideoGuide.sourceLabel}
+                </p>
+              </div>
+
+              <button
+                onClick={() => setShowGuideVideo(false)}
+                style={{
+                  width: 36,
+                  height: 36,
+                  borderRadius: 999,
+                  background: "white",
+                  border: "1px solid #E5E7EB",
+                  color: "#6B7280",
+                  fontSize: 18,
+                  fontWeight: 600,
+                  flexShrink: 0,
+                }}
+                aria-label="Close guide video"
+              >
+                ×
+              </button>
+            </div>
+
+            <div
+              style={{
+                marginTop: 16,
+                overflow: "hidden",
+                borderRadius: 20,
+                background: "#000000",
+                boxShadow: "0 14px 32px rgba(15, 23, 42, 0.18)",
+              }}
+            >
+              <div style={{ position: "relative", paddingTop: "56.25%" }}>
+                <iframe
+                  src={`https://www.youtube-nocookie.com/embed/${currentVideoGuide.youtubeId}?rel=0`}
+                  title={`${currentExercise?.exerciseName} guide video`}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                  allowFullScreen
+                  referrerPolicy="strict-origin-when-cross-origin"
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    width: "100%",
+                    height: "100%",
+                    border: 0,
+                  }}
+                />
+              </div>
+            </div>
+
+            <div
+              style={{
+                marginTop: 14,
+                background: "white",
+                borderRadius: 18,
+                padding: 16,
+                border: "1px solid #E5E7EB",
+              }}
+            >
+              <p
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  color: "#7C3AED",
+                  letterSpacing: "0.08em",
+                  textTransform: "uppercase",
+                }}
+              >
+                Quick Focus
+              </p>
+
+              <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+                {currentVideoGuide.cues.map((cue) => (
+                  <div key={cue} style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
+                    <span
+                      style={{
+                        width: 18,
+                        height: 18,
+                        borderRadius: 999,
+                        background: "#EDE9FE",
+                        color: "#7C3AED",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: 11,
+                        fontWeight: 700,
+                        flexShrink: 0,
+                        marginTop: 1,
+                      }}
+                    >
+                      •
+                    </span>
+                    <p style={{ fontSize: 13, lineHeight: 1.5, color: "#4B5563" }}>{cue}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <a
+              href={currentVideoGuide.youtubeUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="block w-full text-center active:opacity-80"
+              style={{
+                marginTop: 16,
+                minHeight: 50,
+                borderRadius: 16,
+                background: "#7C3AED",
+                color: "white",
+                fontSize: 15,
+                fontWeight: 700,
+                lineHeight: "50px",
+              }}
+            >
+              Open In YouTube
+            </a>
+          </div>
         </div>
       )}
 

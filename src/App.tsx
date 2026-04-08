@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, useLocation, useNavigate } from "react-router-dom";
 import { SessionProvider } from "./context/SessionContext";
+import { useSessionContext } from "./context/SessionContext";
 import Today from "./pages/Today";
 import WorkoutStart from "./pages/WorkoutStart";
 import WorkoutActive from "./pages/WorkoutActive";
@@ -64,28 +65,54 @@ const TABS = [
 function BottomNav() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { activeSession, currentExerciseIndex } = useSessionContext();
 
   if (location.pathname === "/workout/active") return null;
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 h-16 bg-white border-t border-[#E5E7EB] flex z-50 safe-bottom">
-      {TABS.map(({ label, path, Icon }) => {
-        const isActive =
-          path === "/" ? location.pathname === "/" : location.pathname.startsWith(path);
-        return (
-          <button
-            key={path}
-            onClick={() => navigate(path)}
-            className={`flex-1 flex flex-col items-center justify-center gap-0.5 text-xs font-medium transition-colors ${
-              isActive ? "text-[#7C3AED]" : "text-[#6B7280]"
-            }`}
-          >
-            <Icon />
-            <span>{label}</span>
-          </button>
-        );
-      })}
-    </nav>
+    <>
+      {activeSession && (
+        <button
+          onClick={() => navigate("/workout/active")}
+          className="fixed left-4 right-4 z-50 flex items-center justify-between rounded-2xl bg-[#1E1B4B] px-4 py-3 text-left shadow-lg active:opacity-90"
+          style={{ bottom: "76px" }}
+        >
+          <div className="min-w-0">
+            <p className="text-xs font-semibold uppercase tracking-[0.08em] text-white/60">
+              Workout In Progress
+            </p>
+            <p className="truncate text-sm font-bold text-white">
+              {activeSession.templateName ?? "Workout"}
+            </p>
+          </div>
+          <div className="ml-3 shrink-0 text-right">
+            <p className="text-xs text-white/70">
+              {currentExerciseIndex + 1}/{activeSession.exercises.length || 0}
+            </p>
+            <p className="text-sm font-semibold text-[#C4B5FD]">Resume</p>
+          </div>
+        </button>
+      )}
+
+      <nav className="fixed bottom-0 left-0 right-0 h-16 bg-white border-t border-[#E5E7EB] flex z-50 safe-bottom">
+        {TABS.map(({ label, path, Icon }) => {
+          const isActive =
+            path === "/" ? location.pathname === "/" : location.pathname.startsWith(path);
+          return (
+            <button
+              key={path}
+              onClick={() => navigate(path)}
+              className={`flex-1 flex flex-col items-center justify-center gap-0.5 text-xs font-medium transition-colors ${
+                isActive ? "text-[#7C3AED]" : "text-[#6B7280]"
+              }`}
+            >
+              <Icon />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+    </>
   );
 }
 
@@ -98,6 +125,7 @@ function AppRoutes() {
         <Route path="/workout/active" element={<WorkoutActive />} />
         <Route path="/workout/summary" element={<WorkoutSummary />} />
         <Route path="/history" element={<History />} />
+        <Route path="/history/session/:sessionId" element={<HistoryDetail />} />
         <Route path="/history/:date" element={<HistoryDetail />} />
         <Route path="/progress" element={<Progress />} />
         <Route path="/templates" element={<Templates />} />

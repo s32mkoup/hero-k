@@ -2,6 +2,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../db/db";
 import { getTodayDate } from "../services/sessionService";
 import type { MuscleId, WorkoutSession } from "../models/types";
+import { getYesterdayDateKey } from "../services/dateTimeService";
 
 export const useToday = () => {
   const todayDate = getTodayDate();
@@ -19,22 +20,20 @@ export const useToday = () => {
         .filter(
           (s) =>
             !s.isRestDay &&
-            s.completedAt !== null
+            s.status === "completed"
         )
         .toArray(),
     [todayDate]
   );
 
   const yesterdaySessions = useLiveQuery(() => {
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    const yesterdayDate = yesterday.toISOString().split("T")[0];
+    const yesterdayDate = getYesterdayDateKey();
     return db.sessions.where("date").equals(yesterdayDate).toArray();
   }, []);
 
   // True if any session today is a completed workout (not a rest day)
   const hasWorkedOutToday =
-    (todaySessions ?? []).some((s) => !s.isRestDay && s.completedAt !== null);
+    (todaySessions ?? []).some((s) => !s.isRestDay && s.status === "completed");
 
   // True only if sessions exist and ALL are rest days
   const isRestDayToday =

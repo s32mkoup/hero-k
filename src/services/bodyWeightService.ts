@@ -1,6 +1,7 @@
 import { db } from "../db/db";
 import type { BodyWeightEntry } from "../models/types";
 import { v4 as uuidv4 } from "uuid";
+import { addDaysToDateKey, getCurrentDateKey } from "./dateTimeService";
 
 // ─── Get ──────────────────────────────────────────────────────────────────────
 
@@ -17,9 +18,7 @@ export const getBodyWeightByDate = async (
 export const getRecentBodyWeight = async (
   days: number = 30
 ): Promise<BodyWeightEntry[]> => {
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - days);
-  const cutoffDate = cutoff.toISOString().split("T")[0];
+  const cutoffDate = addDaysToDateKey(getCurrentDateKey(), -days);
   return await db.bodyWeight
     .where("date")
     .aboveOrEqual(cutoffDate)

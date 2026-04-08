@@ -1,6 +1,13 @@
 import { db } from "../db/db";
 import type { WorkoutSession, LoggedExercise } from "../models/types";
 import { v4 as uuidv4 } from "uuid";
+import {
+  addDaysToDateKey,
+  formatDateKey,
+  getCurrentDateKey,
+} from "./dateTimeService";
+
+const getNowIso = (): string => new Date().toISOString();
 
 // ─── Get ──────────────────────────────────────────────────────────────────────
 
@@ -26,13 +33,19 @@ export const getRecentSessions = async (
   return await db.sessions
     .orderBy("date")
     .reverse()
-    .filter((s) => !s.isRestDay)
+    .filter((s) => !s.isRestDay && s.status === "completed")
     .limit(limit)
     .toArray();
 };
 
 export const getAllSessions = async (): Promise<WorkoutSession[]> => {
   return await db.sessions.orderBy("date").reverse().toArray();
+};
+
+export const getSessionById = async (
+  sessionId: string
+): Promise<WorkoutSession | undefined> => {
+  return await db.sessions.get(sessionId);
 };
 
 export const getSessionsByTemplateId = async (
@@ -53,11 +66,30 @@ export const getLastSessionForExercise = async (
     .reverse()
     .filter((s) => {
       if (s.isRestDay) return false;
+      if (s.status !== "completed") return false;
       if (beforeDate && s.date >= beforeDate) return false;
       return s.exercises.some((e) => e.exerciseId === exerciseId);
     })
     .first();
   return sessions;
+};
+
+export const getActiveSession = async (): Promise<WorkoutSession | undefined> => {
+  const sessions = await getInProgressSessions();
+  return sessions[0];
+};
+
+export const getInProgressSessions = async (): Promise<WorkoutSession[]> => {
+  const sessions = await db.sessions
+    .where("status")
+    .equals("in_progress")
+    .toArray();
+
+  return sessions.sort((a, b) =>
+    (b.lastActiveAt ?? b.startedAt ?? b.date).localeCompare(
+      a.lastActiveAt ?? a.startedAt ?? a.date
+    )
+  );
 };
 
 // ─── Create ───────────────────────────────────────────────────────────────────
@@ -67,14 +99,25 @@ export const createSession = async (
   templateId: string | null,
   templateName: string | null
 ): Promise<WorkoutSession> => {
+  const existingInProgress = await getInProgressSessions();
+  if (existingInProgress.length > 0) {
+    throw new Error(
+      "Finish, resume, or discard your unfinished workout before starting a new one."
+    );
+  }
+
+  const now = getNowIso();
   const session: WorkoutSession = {
     id: uuidv4(),
     date,
     templateId,
     templateName,
+    status: "in_progress",
     isRestDay: false,
-    startedAt: new Date().toISOString(),
+    startedAt: now,
     completedAt: null,
+    lastActiveAt: now,
+    currentExerciseIndex: 0,
     notes: "",
     exercises: [],
   };
@@ -84,25 +127,30 @@ export const createSession = async (
 
 export const createRestDay = async (date: string): Promise<WorkoutSession> => {
   const existing = await db.sessions.where("date").equals(date).toArray();
-  // If all sessions for today are already rest days, return the first one
-  if (existing.length > 0 && existing.every((s) => s.isRestDay)) {
-    return existing[0];
-  }
-  // If there are workout sessions, mark them all as rest days
-  if (existing.length > 0) {
-    await Promise.all(
-      existing.map((s) => db.sessions.update(s.id, { isRestDay: true, exercises: [] }))
+  const existingWorkout = existing.find((session) => !session.isRestDay);
+  if (existingWorkout) {
+    throw new Error(
+      "A workout is already logged for this date. Rest days can only be added to empty days."
     );
-    return { ...existing[0], isRestDay: true, exercises: [] };
   }
+
+  const existingRestDay = existing.find((session) => session.isRestDay);
+  if (existingRestDay) {
+    return existingRestDay;
+  }
+
+  const now = getNowIso();
   const session: WorkoutSession = {
     id: uuidv4(),
     date,
     templateId: null,
     templateName: null,
+    status: "completed",
     isRestDay: true,
     startedAt: null,
     completedAt: null,
+    lastActiveAt: now,
+    currentExerciseIndex: 0,
     notes: "",
     exercises: [],
   };
@@ -116,12 +164,35 @@ export const updateSessionExercises = async (
   sessionId: string,
   exercises: LoggedExercise[]
 ): Promise<void> => {
-  await db.sessions.update(sessionId, { exercises });
+  await db.sessions.update(sessionId, { exercises, lastActiveAt: getNowIso() });
+};
+
+export const updateSessionCurrentExerciseIndex = async (
+  sessionId: string,
+  currentExerciseIndex: number
+): Promise<void> => {
+  await db.sessions.update(sessionId, {
+    currentExerciseIndex,
+    lastActiveAt: getNowIso(),
+  });
+};
+
+export const updateSessionProgress = async (
+  sessionId: string,
+  updates: Partial<Pick<WorkoutSession, "exercises" | "currentExerciseIndex">>
+): Promise<void> => {
+  await db.sessions.update(sessionId, {
+    ...updates,
+    lastActiveAt: getNowIso(),
+  });
 };
 
 export const completeSession = async (sessionId: string): Promise<void> => {
+  const now = getNowIso();
   await db.sessions.update(sessionId, {
-    completedAt: new Date().toISOString(),
+    status: "completed",
+    completedAt: now,
+    lastActiveAt: now,
   });
 };
 
@@ -141,11 +212,11 @@ export const deleteSession = async (sessionId: string): Promise<void> => {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 export const getTodayDate = (): string => {
-  return new Date().toISOString().split("T")[0];
+  return getCurrentDateKey();
 };
 
 export const formatDate = (date: string): string => {
-  return new Date(date).toLocaleDateString("en-US", {
+  return formatDateKey(date, {
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -170,17 +241,15 @@ export const getStreak = async (): Promise<number> => {
 
   const completedDates = new Set(
     sessions
-      .filter((s) => !s.isRestDay && s.completedAt !== null)
+      .filter((s) => !s.isRestDay && s.status === "completed")
       .map((s) => s.date)
   );
 
   let streak = 0;
-  const today = new Date();
+  const todayDateKey = getCurrentDateKey();
 
   for (let i = 0; i < 365; i++) {
-    const d = new Date(today);
-    d.setDate(d.getDate() - i);
-    const dateStr = d.toISOString().split("T")[0];
+    const dateStr = addDaysToDateKey(todayDateKey, -i);
     if (completedDates.has(dateStr)) {
       streak++;
     } else {

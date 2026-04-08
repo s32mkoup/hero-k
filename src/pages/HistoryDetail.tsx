@@ -8,12 +8,28 @@ import type { MuscleId } from "../models/types";
 
 export default function HistoryDetail() {
   const navigate = useNavigate();
-  const { date } = useParams<{ date: string }>();
+  const { sessionId, date } = useParams<{ sessionId?: string; date?: string }>();
   const [bodyView, setBodyView] = useState<"front" | "back">("front");
 
   const session = useLiveQuery(
-    () => (date ? db.sessions.where("date").equals(date).first() : undefined),
-    [date]
+    async () => {
+      if (sessionId) {
+        const exactSession = await db.sessions.get(sessionId);
+        if (!exactSession || exactSession.status !== "completed") {
+          return null;
+        }
+        return exactSession;
+      }
+
+      if (!date) return null;
+      const sessions = await db.sessions.where("date").equals(date).toArray();
+      return (
+        sessions
+          .filter((session) => session.status === "completed")
+          .sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? ""))[0] ?? null
+      );
+    },
+    [date, sessionId]
   );
 
   if (session === undefined) {
